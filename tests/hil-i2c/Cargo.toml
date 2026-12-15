@@ -1,0 +1,19 @@
+[workspace]
+members = ["."]
+
+[package]
+name = "hil-i2c"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+esp-hal = { path = "../../target/hil-i2c/upstream/esp-hal", features = ["esp32p4", "unstable"] }
+esp-println = { path = "../../target/hil-i2c/upstream/esp-println", default-features = false, features = ["uart", "esp32p4"] }
+esp-backtrace = { path = "../../target/hil-i2c/upstream/esp-backtrace", features = ["esp32p4", "panic-handler", "println"] }
+esp-bootloader-esp-idf = { path = "../../target/hil-i2c/upstream/esp-bootloader-esp-idf", features = ["esp32p4"] }
+
+[features]
+default = ["es8311"]
+# Require the onboard ES8311 codec at 0x18 (Waveshare ESP32-P4-ETH).
+es8311 = []

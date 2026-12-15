@@ -60,6 +60,30 @@ index 98f0b694..29bf420a 100644
              } else {
                  Self::_240MHz
              }
+diff --git a/esp-hal/src/i2c/master/low_level/v3.rs b/esp-hal/src/i2c/master/low_level/v3.rs
+index dbc20729..bbe5b988 100644
+--- a/esp-hal/src/i2c/master/low_level/v3.rs
++++ b/esp-hal/src/i2c/master/low_level/v3.rs
+@@ -103,14 +103,12 @@ pub(super) fn read_fifo(register_block: &RegisterBlock) -> u8 {
+ pub(super) fn write_fifo(register_block: &RegisterBlock, data: u8) {
+     cfg_if::cfg_if! {
+         if #[cfg(esp32p4)] {
+-            // P4: data register is read-only (RX FIFO only). TX uses txfifo_start_addr.
+-            // PAC txfifo_start_addr is also read-only in SVD, use direct MMIO.
+-            // TODO: file an esp-pacs issue/PR so the P4 SVD marks the TX FIFO
+-            // port writable like other chips' I2C PAC. Once that lands, this
+-            // branch can collapse into the general `else` arm below.
+-            let base = register_block as *const _ as usize;
++            // The TX FIFO takes bytes through the data register, as on the other chips, but the
++            // P4 SVD describes that register as read-only, so the write needs the raw pointer.
++            // TODO: file an esp-pacs issue/PR so the P4 SVD marks the data register writable.
++            // Once that lands, this branch can collapse into the general `else` arm below.
+             unsafe {
+-                ((base + 0x100) as *mut u32).write_volatile(data as u32);
++                register_block.data().as_ptr().write_volatile(data as u32);
+             }
+         } else {
+             register_block
 diff --git a/esp-hal/src/interrupt/riscv.rs b/esp-hal/src/interrupt/riscv.rs
 index 3a2e0265..5cbc0c76 100644
 --- a/esp-hal/src/interrupt/riscv.rs
@@ -496,10 +520,45 @@ index f3b6469d..da8a571b 100644
      }
  }
  
+diff --git a/esp-metadata-generated/src/_build_script_utils.rs b/esp-metadata-generated/src/_build_script_utils.rs
+index d4b95187..aa8b5fa6 100644
+--- a/esp-metadata-generated/src/_build_script_utils.rs
++++ b/esp-metadata-generated/src/_build_script_utils.rs
+@@ -4547,6 +4547,8 @@ impl Chip {
+                     "i2c_master_has_fsm_timeouts",
+                     "i2c_master_has_hw_bus_clear",
+                     "i2c_master_has_bus_timeout_enable",
++                    "i2c_master_can_estimate_nack_reason",
++                    "i2c_master_has_conf_update",
+                     "i2c_master_has_arbitration_en",
+                     "i2c_master_max_bus_timeout=\"31\"",
+                     "i2c_master_ll_intr_mask=\"262143\"",
+@@ -4758,6 +4760,8 @@ impl Chip {
+                     "cargo:rustc-cfg=i2c_master_has_fsm_timeouts",
+                     "cargo:rustc-cfg=i2c_master_has_hw_bus_clear",
+                     "cargo:rustc-cfg=i2c_master_has_bus_timeout_enable",
++                    "cargo:rustc-cfg=i2c_master_can_estimate_nack_reason",
++                    "cargo:rustc-cfg=i2c_master_has_conf_update",
+                     "cargo:rustc-cfg=i2c_master_has_arbitration_en",
+                     "cargo:rustc-cfg=i2c_master_max_bus_timeout=\"31\"",
+                     "cargo:rustc-cfg=i2c_master_ll_intr_mask=\"262143\"",
 diff --git a/esp-metadata-generated/src/_generated_esp32p4.rs b/esp-metadata-generated/src/_generated_esp32p4.rs
-index 3d4f4d4a..7bee182c 100644
+index 3d4f4d4a..2909197b 100644
 --- a/esp-metadata-generated/src/_generated_esp32p4.rs
 +++ b/esp-metadata-generated/src/_generated_esp32p4.rs
+@@ -176,10 +176,10 @@ macro_rules! property {
+         false
+     };
+     ("i2c_master.can_estimate_nack_reason") => {
+-        false
++        true
+     };
+     ("i2c_master.has_conf_update") => {
+-        false
++        true
+     };
+     ("i2c_master.has_reliable_fsm_reset") => {
+         false
 @@ -2065,7 +2065,16 @@ macro_rules! define_clock_tree_types {
              }
          }
@@ -519,7 +578,7 @@ index 3d4f4d4a..7bee182c 100644
          pub fn cpll_clk_source_frequency() -> u32 {
              xtal_clk_frequency()
 diff --git a/esp-metadata/devices/esp32p4.toml b/esp-metadata/devices/esp32p4.toml
-index e2dd7703..155d4957 100644
+index e2dd7703..2f75ff8b 100644
 --- a/esp-metadata/devices/esp32p4.toml
 +++ b/esp-metadata/devices/esp32p4.toml
 @@ -56,12 +56,13 @@ cpu_has_csr_pc = false
@@ -538,6 +597,15 @@ index e2dd7703..155d4957 100644
      { name = "SPLL_CLK",    type = "derived", from = "XTAL_CLK", output = "480_000_000" }, # System PLL
      { name = "MPLL_CLK",    type = "derived", from = "XTAL_CLK", output = "500_000_000" }, # Media PLL
      { name = "RC_FAST_CLK", type = "source",                     output = "20_000_000" },
+@@ -406,6 +407,8 @@ ll_intr_mask = 0x3ffff
+ fifo_size = 32
+ has_bus_timeout_enable = true
+ max_bus_timeout = 0x1F
++can_estimate_nack_reason = true # txfifo_raddr is present
++has_conf_update = true
+ has_arbitration_en = true
+ 
+ # DMA: P4 exposes three DMA controllers. IDF public docs
 diff --git a/esp-metadata/src/cfg/soc/clock_tree/source.rs b/esp-metadata/src/cfg/soc/clock_tree/source.rs
 index 1246c11c..b7a4d6a4 100644
 --- a/esp-metadata/src/cfg/soc/clock_tree/source.rs

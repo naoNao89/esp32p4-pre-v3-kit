@@ -5,7 +5,7 @@
   },
   "patch": {
     "path": "patches/esp32p4-pre-v3.patch",
-    "sha256": "6d44a2ffc56b23a42919c0fbd46a364f579b9f0dc9ad1a9b34c6a1522d5b1166"
+    "sha256": "c54519d54cda58d13a0fc4073c0603d207a66635cefdc2918275b26b7d48ffa5"
   },
   "cargo_patches": [
     "esp-hal",
