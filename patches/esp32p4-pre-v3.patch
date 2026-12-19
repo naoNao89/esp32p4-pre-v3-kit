@@ -1,8 +1,8 @@
 diff --git a/esp-hal/build.rs b/esp-hal/build.rs
-index 538295b3..5bd5ddc7 100644
+index 538295b3..8c867baf 100644
 --- a/esp-hal/build.rs
 +++ b/esp-hal/build.rs
-@@ -57,6 +57,23 @@ fn main() -> Result<(), Box<dyn Error>> {
+@@ -57,6 +57,24 @@ fn main() -> Result<(), Box<dyn Error>> {
          .expect("Failed to read esp_config.yml for esp-hal");
      let cfg = generate_config_from_yaml_definition(&cfg_yaml, true, true, Some(chip)).unwrap();
  
@@ -12,20 +12,34 @@ index 538295b3..5bd5ddc7 100644
 +    // — runtime detection can't be used here, as the wrong CSR access traps and the chip
 +    // revision isn't known until after init.
 +    println!("cargo:rustc-check-cfg=cfg(esp32p4_rev_lt_v3)");
-+    if chip.name() == "esp32p4" {
++    let esp32p4_rev_lt_v3 = chip.name() == "esp32p4" && {
 +        let min_rev = cfg
 +            .iter()
 +            .find(|(k, _)| k.to_ascii_lowercase().ends_with("min_chip_revision"))
 +            .map(|(_, v)| v.as_integer())
 +            .unwrap_or(0);
-+        if min_rev < 300 {
-+            println!("cargo:rustc-cfg=esp32p4_rev_lt_v3");
-+        }
++        min_rev < 300
++    };
++    if esp32p4_rev_lt_v3 {
++        println!("cargo:rustc-cfg=esp32p4_rev_lt_v3");
 +    }
 +
      // RISC-V and Xtensa devices each require some special handling and processing
      // of linker scripts:
  
+@@ -75,6 +93,12 @@ fn main() -> Result<(), Box<dyn Error>> {
+         }
+     }
+ 
++    // Pre-v3 ESP32-P4 has a different HP L2MEM layout (see ld/esp32p4/memory.x);
++    // expose the revision split to the linker script pre-processor as well.
++    if esp32p4_rev_lt_v3 {
++        config_symbols.push("ESP32P4_REV_LT_V3".to_string());
++    }
++
+     // Only emit linker directives if the `rt` feature is enabled
+     #[cfg(feature = "rt")]
+     {
 diff --git a/esp-hal/esp_config.yml b/esp-hal/esp_config.yml
 index 72189935..c0eb021e 100644
 --- a/esp-hal/esp_config.yml
@@ -47,6 +61,68 @@ index 72189935..c0eb021e 100644
        - value: 0
  
    - name: use_rwdata_ld_hook
+diff --git a/esp-hal/ld/esp32p4/memory.x b/esp-hal/ld/esp32p4/memory.x
+index d4305627..16827f98 100644
+--- a/esp-hal/ld/esp32p4/memory.x
++++ b/esp-hal/ld/esp32p4/memory.x
+@@ -1,10 +1,12 @@
+-/* The 768 KB L2MEM is shared between L2 cache (low end) and L2 RAM
+-   (rest). The 2nd-stage bootloader programs CACHE.L2_CACHE_CACHESIZE_CONF
+-   to one of four splits; the L2 RAM ORIGIN below must match. Top is
+-   fixed at 0x4FFAE000 to leave the v3.x ROM BSS/stack region (top
+-   ~72 KB of L2MEM) untouched.
++/* The 768 KB HP L2MEM is shared between the L2 cache and L2 RAM. The
++   2nd-stage bootloader programs CACHE.L2_CACHE_CACHESIZE_CONF to one of the
++   splits below; ESP_HAL_CONFIG_L2_CACHE_SIZE must match it.
+ 
+-   CONFIG numbers follow TRM Figure 7.3-2 (HP L2MEM Address Layout):
++   Where the cache sits depends on the chip revision.
++
++   v3.x: the cache occupies the LOW end. CONFIG numbers follow TRM
++   Figure 7.3-2 (HP L2MEM Address Layout). Top is fixed at 0x4FFAE000 to
++   leave the v3.x ROM BSS/stack region (top ~72 KB of L2MEM) untouched.
+ 
+      CONFIG   ESP_HAL_CONFIG_L2_CACHE_SIZE   L2 cache    L2 RAM ORIGIN
+      ------   ----------------------------   --------    -------------
+@@ -12,6 +14,26 @@
+        1      "256KB"                        256 KB      0x4FF40000
+        2      "128KB"  (IDF default)         128 KB      0x4FF20000
+        3      "0KB"                            0 KB      0x4FF00000
++
++   Pre-v3 (min-chip-revision < 300, e.g. v1.0/v1.3): the cache occupies the
++   TOP of the region ending at 0x4FFC0000, and 0x4FF00000..0x4FF40000 holds
++   ROM and 2nd-stage bootloader data. This matches ESP-IDF
++   components/esp_system/ld/esp32p4/memory.ld.in for
++   CONFIG_ESP32P4_SELECTS_REV_LESS_V3:
++   sram_high = 0x4FF40000, length 0x80000 - CONFIG_CACHE_L2_CACHE_SIZE.
++
++     ESP_HAL_CONFIG_L2_CACHE_SIZE   L2 cache    L2 RAM
++     ----------------------------   --------    ---------------------
++     "512KB"                        512 KB      none (link fails)
++     "256KB"                        256 KB      0x4FF40000..0x4FF80000
++     "128KB"                        128 KB      0x4FF40000..0x4FFA0000
++     "0KB"                            0 KB      0x4FF40000..0x4FFC0000
++
++   Using the v3 layout on pre-v3 silicon puts the stack (top of RAM) in the
++   cache's backing SRAM. Observed on rev v1.3 with a 256 KB cache: words
++   written at or above 0x4FF80000 read back as 0 once their line leaves the
++   L1 D-cache, so saved registers and spill slots are lost and the CPU
++   faults on a null pointer under memory load (e.g. Ethernet DMA traffic).
+ */
+ 
+ #IF ESP_HAL_CONFIG_L2_CACHE_SIZE_512KB
+@@ -32,7 +54,11 @@ RESERVED_L2_CACHE = 0;
+ 
+ MEMORY
+ {
++#IF ESP32P4_REV_LT_V3
++    RAM : ORIGIN = 0x4FF40000, LENGTH = 0x80000 - RESERVED_L2_CACHE
++#ELSE
+     RAM : ORIGIN = 0x4FF00000 + RESERVED_L2_CACHE, LENGTH = 0x4FFAE000 - RESERVED_L2_CACHE - 0x4FF00000
++#ENDIF
+ 
+     /* External flash (XIP via cache); +0x20 skips the IDF app image header. */
+     ROM : ORIGIN = 0x40000000 + 0x20, LENGTH = 0x400000 - 0x20
 diff --git a/esp-hal/src/clock/mod.rs b/esp-hal/src/clock/mod.rs
 index 98f0b694..29bf420a 100644
 --- a/esp-hal/src/clock/mod.rs

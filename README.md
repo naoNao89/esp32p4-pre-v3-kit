@@ -100,7 +100,7 @@ Checks run in CI — see `.github/workflows/ci.yml` (fmt, clippy, host + consume
 
 ## Scope and limits
 
-Patch covers pre-v3 CLIC, revision-dependent clocks, UART0–UART4 clocking/baud dividers, and ROM linker-table selection, for the single snapshot pinned in `patches/manifest.json`. No rolling upstream tracking; not general support for every `esp-hal` 1.1.0 source.
+Patch covers pre-v3 CLIC, revision-dependent clocks, UART0–UART4 clocking/baud dividers, ROM linker-table selection, and the pre-v3 HP L2MEM layout (L2 RAM at `0x4FF40000`, L2 cache at the top; see `esp-hal/ld/esp32p4/memory.x`), for the single snapshot pinned in `patches/manifest.json`. No rolling upstream tracking; not general support for every `esp-hal` 1.1.0 source.
 
 Hardware: smoke + deep validation PASS on one v1.3 board (40 MHz crystal, 2026-10-03) — boot, timer IRQs, `SingleCoreInterruptLock` loops, internal UART0–4 loopback, dual-core lock stress, selected ROM checks; no `0x347` in rev103 images. Full logs and repro: [tests/hil-hardware-deep](tests/hil-hardware-deep/README.md). External routing/baud calibration, PSRAM, LP_UART, unselected ROM APIs, power/reset and thermal behavior remain unvalidated.
 
